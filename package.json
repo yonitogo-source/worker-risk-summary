@@ -1,0 +1,1 @@
+{"name":"worker-risk-summary","private":true,"scripts":{"test":"playwright test --trace off --reporter=line"},"devDependencies":{"@playwright/test":"*"}}
