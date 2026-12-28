@@ -33,22 +33,24 @@ const papers = (f, o) => { TR_CTX = f.tr || {}; const L = f.lang && f.lang !== '
 const missingTr = (list, l, tr) => { TR_CTX = tr || {}; return l === 'he' ? [] : [...new Set(list.filter(t => t && !trOf(t, l)))]; };
 
 /* ---------- PDF: כל דף מצולם, והחיתוך לעמודים נעשה רק בין בלוקים */
-async function makePdf(root, onPage = () => {}) {
-  if (!window.html2canvas) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/html2canvas.min.js'; s.onload = ok; s.onerror = () => no(new Error('רכיב ה-PDF לא נטען')); document.head.append(s); });
-  await document.fonts?.ready; const box = document.createElement('div'); box.className = 'pdfbox'; box.innerHTML = root; document.body.append(box); const pages = [], SC = 2, PW = 794, PH = 1123, M = 34;
+/* files = נספחים: [{ cap, pages }]. כל עמוד הופך מיד לתמונה דחוסה, כדי לא למלא את הזיכרון בטלפון */
+async function makePdf(root, onPage = () => {}, files = []) {
+  if (root && !window.html2canvas) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/html2canvas.min.js'; s.onload = ok; s.onerror = () => no(new Error('רכיב ה-PDF לא נטען')); document.head.append(s); });
+  await document.fonts?.ready; const box = document.createElement('div'); box.className = 'pdfbox'; box.innerHTML = root; document.body.append(box); const pages = [], keep = async (cv, land) => { const b = await new Promise(r => cv.toBlob(r, 'image/jpeg', .9)); if (!b) throw new Error('אין מספיק זיכרון ליצירת ה-PDF. סגרו אפליקציות אחרות ונסו שוב.'); pages.push({ w: cv.width, h: cv.height, land, bin: new Uint8Array(await b.arrayBuffer()) }); cv.width = cv.height = 0; onPage(pages.length); }, SC = 2, PW = 794, PH = 1123, M = 34;
   try {
     await Promise.all([...box.querySelectorAll('img')].map(i => i.decode?.().catch(() => {})));
     for (const sec of box.querySelectorAll('.paper')) {
       const top = sec.getBoundingClientRect().top, cv = await html2canvas(sec, { scale: SC, backgroundColor: '#ffffff', logging: false, width: PW, windowWidth: 1100 });
       const cuts = [...sec.querySelectorAll('[data-b]')].map(b => { const r = b.getBoundingClientRect(); return [r.top - top, r.bottom - top]; }); let y = 0; const H = sec.offsetHeight, room = PH - M * 2;
       while (y < H - 2) { let end = Math.min(H, y + room); if (end < H) { const c = cuts.filter(([a, b]) => a < end && b > end)[0]; if (c && c[0] > y + 40) end = c[0]; }
-        const pg = document.createElement('canvas'); pg.width = PW * SC; pg.height = PH * SC; const x = pg.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, pg.width, pg.height); x.drawImage(cv, 0, y * SC, PW * SC, (end - y) * SC, 0, (y ? M : 0) * SC, PW * SC, (end - y) * SC); pages.push(pg); onPage(pages.length); y = end; }
+        const pg = document.createElement('canvas'); pg.width = PW * SC; pg.height = PH * SC; const x = pg.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, pg.width, pg.height); x.drawImage(cv, 0, y * SC, PW * SC, (end - y) * SC, 0, (y ? M : 0) * SC, PW * SC, (end - y) * SC); await keep(pg); y = end; }
     }
+    for (const a of files) for (let i = 0; i < a.pages.length; i++) { const cv = await attPage(a.cap, a.pages[i], i, a.pages.length); await keep(cv, cv.width > cv.height); }
   } finally { box.remove(); }
   const parts = [], off = []; let len = 0; const add = x => { const b = typeof x === 'string' ? new TextEncoder().encode(x) : x; parts.push(b); len += b.length; }, obj = (n, x) => { off[n] = len; add(`${n} 0 obj\n${x}\nendobj\n`); };
   add('%PDF-1.4\n'); obj(1, '<</Type/Catalog/Pages 2 0 R>>'); obj(2, `<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}]>>`);
-  for (let i = 0; i < pages.length; i++) { const n = 3 + i * 3, j = new Uint8Array(await (await new Promise(r => pages[i].toBlob(r, 'image/jpeg', .9))).arrayBuffer()), c = `q 595 0 0 842 0 0 cm /I Do Q`;
-    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</XObject<</I ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`); off[n + 1] = len; add(`${n + 1} 0 obj\n<</Type/XObject/Subtype/Image/Width ${pages[i].width}/Height ${pages[i].height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>stream\n`); add(j); add('\nendstream\nendobj\n'); obj(n + 2, `<</Length ${c.length}>>stream\n${c}\nendstream`); }
+  for (let i = 0; i < pages.length; i++) { const n = 3 + i * 3, j = pages[i].bin, [bw, bh] = pages[i].land ? [842, 595] : [595, 842], c = `q ${bw} 0 0 ${bh} 0 0 cm /I Do Q`;
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${bw} ${bh}]/Resources<</XObject<</I ${n + 1} 0 R>>>>/Contents ${n + 2} 0 R>>`); off[n + 1] = len; add(`${n + 1} 0 obj\n<</Type/XObject/Subtype/Image/Width ${pages[i].w}/Height ${pages[i].h}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>stream\n`); add(j); add('\nendstream\nendobj\n'); obj(n + 2, `<</Length ${c.length}>>stream\n${c}\nendstream`); }
   const xr = len, N = 3 + pages.length * 3; add(`xref\n0 ${N}\n0000000000 65535 f \n${Array.from({ length: N - 1 }, (_, i) => String(off[i + 1]).padStart(10, '0') + ' 00000 n \n').join('')}trailer<</Size ${N}/Root 1 0 R>>\nstartxref\n${xr}\n%%EOF`);
   return new Blob(parts, { type: 'application/pdf' });
 }

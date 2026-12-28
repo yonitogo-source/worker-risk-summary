@@ -23,21 +23,21 @@ function gReply() {
 }
 const gKeepTok = () => { try { sessionStorage.setItem('wrs:t', JSON.stringify([G.tok, G.exp])); } catch { /* נשאר בזיכרון */ } };
 try { [G.tok, G.exp] = JSON.parse(sessionStorage.getItem('wrs:t') || '[null,0]'); } catch { /* ignore */ }
-async function gx(url, opt = {}, raw) {
-  const c = new AbortController(), t = setTimeout(() => c.abort(), 60000); let r;
+async function gx(url, opt = {}, raw, ms = 60000) {
+  const c = new AbortController(), t = setTimeout(() => c.abort(), ms); let r;
   try { r = await fetch(url, { ...opt, signal: c.signal, headers: { Authorization: 'Bearer ' + G.tok, ...(opt.headers || {}) } }); } catch { throw err('net', 'אין תשובה מגוגל. בדקו את הקליטה.'); } finally { clearTimeout(t); }
   if (r.status === 401) { G.tok = null; try { sessionStorage.removeItem('wrs:t'); } catch { /* ignore */ } throw err('auth', 'צריך להתחבר שוב לגוגל'); }
   if (!r.ok) throw err('http', r.status === 403 ? 'גוגל לא אישר גישה, או שהאחסון מלא' : `גוגל החזיר שגיאה (${r.status})`);
   return raw ? r.text() : r.json();
 }
 async function gList(t) { let out = [], pg = ''; do { const j = await gx(G_API + '?' + new URLSearchParams({ q: `appProperties has { key='wrs' and value='${t}' } and trashed=false`, fields: 'nextPageToken,files(id,name,modifiedTime,appProperties)', orderBy: 'modifiedTime desc', pageSize: '200', ...(pg ? { pageToken: pg } : {}) })); out = out.concat(j.files || []); pg = j.nextPageToken || ''; } while (pg); return out; }
-const gText = id => gx(`${G_API}/${encodeURIComponent(id)}?alt=media`, {}, true);
+const gText = (id, ms) => gx(`${G_API}/${encodeURIComponent(id)}?alt=media`, {}, true, ms);
 async function gFolder() { const L = await gList('folder'); if (L[0]) return L[0].id; return (await gx(G_API + '?fields=id', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'תמצית סיכונים לעובד (מוצפן)', mimeType: 'application/vnd.google-apps.folder', appProperties: { wrs: 'folder' } }) })).id; }
 /* כותב, קורא בחזרה ומשווה. רק אז נחשב שמור */
-async function gWrite(id, meta, text) {
+async function gWrite(id, meta, text, ms) {
   const bd = 'wrs' + uid(), body = `--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${bd}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${text}\r\n--${bd}--`;
-  const r = await gx(`${G_UP}${id ? '/' + encodeURIComponent(id) : ''}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body });
-  if (await gText(r.id) !== text) throw err('verify', 'הקובץ בגוגל לא זהה למה שנשלח. נסו שוב.'); return r;
+  const r = await gx(`${G_UP}${id ? '/' + encodeURIComponent(id) : ''}?uploadType=multipart&fields=id,modifiedTime`, { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + bd }, body }, false, ms);
+  if (await gText(r.id, ms) !== text) throw err('verify', 'הקובץ בגוגל לא זהה למה שנשלח. נסו שוב.'); return r;
 }
 /* המפתח הנעול בסיסמה: כך מכשיר נוסף נפתח עם אותה סיסמה */
 async function gVault(askPw) {
@@ -79,6 +79,7 @@ async function doSync(askPw) {
       for (const f of files.slice(1)) await gx(`${G_API}/${encodeURIComponent(f.id)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{"trashed":true}' });   // עותק כפול שכבר מוזג. עובר לאשפה של גוגל
       await serial(async () => { const cur = S.sync[sid] || {}; S.sync[sid] = { mod: r?.modifiedTime, at: Date.now(), ...((cur.dirty || 0) > started ? { dirty: cur.dirty } : {}) }; await kvPut('sync', S.sync); });
     }
+    changed += await attSync(async () => folder ||= await gFolder());
     G.state = 'ok'; G.msg = ''; G.at = Date.now(); await kvPut('g', { ...(await kvGet('g')), at: G.at });
   } catch (e) { G.state = e.code === 'auth' ? 'auth' : 'err'; G.msg = e.message || String(e); window.onSync?.(changed); if (e.code !== 'auth') throw e; return changed; }
   window.onSync?.(changed); if (G.again) { G.again = false; clearTimeout(G.t); G.t = setTimeout(() => gAuto(), 3000); } return changed;

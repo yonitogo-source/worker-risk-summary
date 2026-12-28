@@ -3,8 +3,9 @@
 
 **אין לשמור כאן נתונים של לקוחות.** קובצי אתר (`אתר ....json`) וקובצי גיבוי לא מעלים למאגר.
 
-- קבצים: `store.js` שמירה, הצפנה וגיבוי · `google.js` סנכרון · `ai.js` · `form.js` טופס, PDF וקישור · `share.js` אפשרויות שמירה, הדפסה ושליחה · `library.js` ו-`lib-data.js` ספרייה כללית ותרגומים · `app.js` מסכים.
+- קבצים: `store.js` שמירה, הצפנה וגיבוי · `google.js` סנכרון · `ai.js` · `form.js` טופס, PDF וקישור · `share.js` אפשרויות שמירה, הדפסה ושליחה · `attach.js` מסמכים מצורפים · `station.js` צילום, סריקה והעלאה · `scan.js` יישור ושיפור · `library.js` ו-`lib-data.js` ספרייה כללית ותרגומים · `app.js` מסכים.
 - גרסה חדשה: מעדכנים יחד `APP_VERSION` ו-`APP_DATE` ב-`app.js`, `VERSION` ב-`sw.js` ואת `CHANGELOG.md`.
 - בדיקות: `npm i && LC_ALL=C.UTF-8 npx playwright test`.
 - גוגל: כתובת האתר חייבת להיות רשומה ב-Authorized redirect URIs של החיבור.
+- קריאת PDF: pdf.js 3.11.174, רישיון Apache 2.0.
 - אייקונים: Lucide, רישיון ISC.
