@@ -1,6 +1,6 @@
 /* תמצית סיכונים לעובד: מסכים */
 'use strict';
-const APP_VERSION = '1.0.0', APP_DATE = '28.12.2026';
+const APP_VERSION = '1.0.1', APP_DATE = '28.12.2026';
 const $ = s => document.querySelector(s), app = () => $('#app');
 function h(tag, at, ...ch) {
   const e = document.createElement(tag);
@@ -42,12 +42,13 @@ async function newPw(title, text) {
     [{ t: 'שמירת הסיסמה', cls: 'pri', fn: () => a.length < MIN_PW ? (toast(`צריך לפחות ${MIN_PW} תווים`), false) : a !== b ? (toast('שתי הסיסמאות לא זהות'), false) : a }, { t: 'ביטול', v: null }]);
 }
 function dl(blob, name) { const u = URL.createObjectURL(blob), a = h('a', { href: u, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
-async function shareFile(blob, name) { const f = new File([blob], name, { type: blob.type }); if (navigator.canShare?.({ files: [f] })) try { await navigator.share({ files: [f] }); return true; } catch (e) { if (e.name === 'AbortError') return false; } dl(blob, name); return true; }
+async function shareFile(blob, name) { const f = new File([blob], name, { type: blob.type }); if (isMobile() && canFile(f)) { const r = await shareNative(f); if (r !== 'no') return r === 'ok'; } dl(blob, name); return true; }
 const pick = accept => new Promise(r => { const i = h('input', { type: 'file', accept, style: 'display:none' }); i.onchange = () => { r(i.files[0] || null); i.remove(); }; i.oncancel = () => { r(null); i.remove(); }; document.body.append(i); i.click(); });
 const safe = s => String(s).replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
 
 /* ---------- מסגרת */
-function top_(title, back, right) { $('#top').replaceChildren(back != null ? h('button', { class: 'ib', type: 'button', 'aria-label': 'חזרה', onclick: () => go(back) }, h('span', { html: ico('chevron-left', 26), style: 'transform:scaleX(-1);display:grid' })) : h('img', { src: 'icons/logo.png', alt: 'בטיחות משולבת' }), h('h1', null, title), right || h('button', { class: 'ib', type: 'button', 'aria-label': 'הגדרות', onclick: () => go('settings') }, ic('settings', 24))); document.title = title; }
+const homeBtn = () => h('button', { class: 'ib hm', type: 'button', id: 'home', onclick: () => go('home') }, ic('house', 22), 'בית');
+function top_(title, back, right) { $('#top').replaceChildren(...[back != null ? h('button', { class: 'ib', type: 'button', 'aria-label': 'חזרה', onclick: () => go(back) }, h('span', { html: ico('chevron-left', 26), style: 'transform:scaleX(-1);display:grid' })) : null, back != null ? homeBtn() : h('img', { src: 'icons/logo.png', alt: 'בטיחות משולבת' }), h('h1', null, title), right || h('button', { class: 'ib', type: 'button', 'aria-label': 'הגדרות', onclick: () => go('settings') }, ic('settings', 24))].filter(Boolean)); document.title = title; }
 const show = (...x) => { app().replaceChildren(...x.flat(9).filter(Boolean), h('footer', null, `גרסה ${APP_VERSION} · עודכנה ${APP_DATE}`)); };
 const ROUTES = { home: rHome, site: rSite, admin: rAdmin, dept: rDept, edit: rEdit, form: rForm, settings: rSettings, verify: rVerify, history: rHistory, link: rLink, help: rHelp };
 let keepY = null;
@@ -227,7 +228,12 @@ function signDlg(f, s, k, title, co) {
 }
 function preview(f, o = {}) {
   const s = S.docs.get(f.siteId), x = f.status === 'signed' ? f : { ...f, tr: s?.tr || f.tr || {} }, html = papers(x, o), nm = safe(`${o.onlyPpe ? 'אישור ציוד מגן' : 'תמצית סיכונים'} ${f.worker.name || f.deptName} ${fmtD(f.date)}`);
-  const v = h('div', { class: 'pv' }, h('div', { class: 'pvb' }, btn('סגירה', () => { v.remove(); document.body.classList.remove('pvon'); }, 'sm', 'x'), btn('הדפסה', () => window.print(), 'sm pri', 'printer'), btn('PDF', async () => { const b = await guard('מכין PDF…', w => makePdf(html, n => w.set(`מכין PDF, עמוד ${n}…`))); if (b) shareFile(b, nm + '.pdf'); }, 'sm', 'share-2', { id: 'pdf' })), h('div', { class: 'pvs', html })); document.body.append(v); document.body.classList.add('pvon');
+  const title = `${o.onlyPpe ? 'אישור ציוד מגן' : 'תמצית סיכונים'} ${fmtD(f.date)}`.trim(), last = document.activeElement;
+  const close = () => { v.remove(); document.body.classList.remove('pvon'); removeEventListener('keydown', esc_); last?.focus?.(); };
+  const esc_ = e => { if (!v.isConnected) return removeEventListener('keydown', esc_); if (e.key === 'Escape' && !$('dialog')) { e.preventDefault(); close(); } };
+  const pdf = async () => { const b = await guard('מכין PDF…', w => makePdf(html, n => w.set(`מכין PDF, עמוד ${n}…`))); if (b && v.isConnected) await pdfSheet(b, nm + '.pdf', { title, print: () => window.print(), draft: !o.blank && f.status !== 'signed' }); };
+  const x_ = btn('סגירה', close, 'sm', 'x', { id: 'pvx' });
+  const v = h('div', { class: 'pv' }, h('div', { class: 'pvb' }, h('div', { class: 'pvi' }, x_, V.key && !location.hash.startsWith('#v=') ? btn('בית', () => { close(); go('home'); }, 'sm', 'house', { id: 'pvh' }) : null, btn('הדפסה', () => window.print(), 'sm', 'printer', { id: 'pvp' }), btn('PDF ושליחה', pdf, 'sm', 'share-2', { id: 'pdf' }))), h('div', { class: 'pvs', html })); document.body.append(v); document.body.classList.add('pvon'); addEventListener('keydown', esc_); x_.focus({ preventScroll: true });
 }
 
 /* ---------- קישור למנהל */

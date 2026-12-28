@@ -1,9 +1,9 @@
 // תמצית סיכונים לעובד – עבודה בלי קליטה (מטמון קודם, רשת אחר כך)
 // חשוב: לעדכן את VERSION כאן ואת APP_VERSION ב-app.js יחד בכל שינוי.
-const VERSION = '1.0.0';
+const VERSION = '1.0.1';
 const CACHE = 'wrs-' + VERSION;
 const FILES = [
-  './', 'index.html', 'styles.css', 'lib-data.js', 'icons.js', 'library.js', 'store.js', 'google.js', 'ai.js', 'form.js', 'app.js', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'lib-data.js', 'icons.js', 'library.js', 'store.js', 'google.js', 'ai.js', 'form.js', 'share.js', 'app.js', 'manifest.webmanifest',
   'vendor/html2canvas.min.js', 'icons/logo.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-64.png'
 ];
 const SCOPE = self.registration.scope;
