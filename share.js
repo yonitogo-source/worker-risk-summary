@@ -10,7 +10,7 @@ const openUrl = u => { const a = h('a', { href: u, target: '_blank', rel: 'noope
 const fmtSize = n => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} ק"ב` : `${(n / 1048576).toFixed(1)} מ"ב`;
 
 /* החלון נשאר פתוח, והקובץ זמין, עד שסוגרים אותו */
-function pdfSheet(blob, name, { title, print, draft } = {}) {
+function pdfSheet(blob, name, { title, print, draft, docs, miss } = {}) {
   const f = new File([blob], name, { type: blob.type }), can = canFile(f), mob = isMobile() && can;
   const st = h('p', { class: 'bar info', role: 'status', id: 'pdfst' }, 'בחרו מה לעשות עם הקובץ.');
   const tell = (t, c = 'ok') => { st.className = 'bar ' + c; st.textContent = t; };
@@ -19,7 +19,7 @@ function pdfSheet(blob, name, { title, print, draft } = {}) {
   const text = `שלום, מצורף המסמך "${title}".`;
   const compose = (url, where) => { save(); openUrl(url); tell(`הקובץ ירד לתיקיית ההורדות. צרפו אותו להודעה שנפתחה ב${where}.`, 'wait'); };
   const o = (id, icon, t, sub, fn, cls = '') => h('button', { type: 'button', class: 'opt ' + cls, id, onclick: fn }, ic(icon, 26), h('span', null, h('b', null, t), h('small', null, sub)));
-  return modal('ה-PDF מוכן', [h('p', { class: 'mu fname' }, h('bdi', null, name.replace(/\.pdf$/, '')), ` · PDF · ${fmtSize(blob.size)}`), draft ? h('p', { class: 'bar wait' }, 'שימו לב: הטופס עוד לא ננעל. הקובץ הוא טיוטה.') : null, st, h('div', { class: 'opts' },
+  return modal('ה-PDF מוכן', [h('p', { class: 'mu fname' }, h('bdi', null, name.replace(/\.pdf$/, '')), ` · PDF · ${fmtSize(blob.size)}`), draft ? h('p', { class: 'bar wait' }, 'שימו לב: הטופס עוד לא ננעל. הקובץ הוא טיוטה.') : null, docs ? h('p', { class: 'note' }, `כולל ${cnt(docs, 'מסמך מצורף אחד', 'מסמכים מצורפים')}. ודאו שמותר להעביר אותם לנמען.`) : null, miss?.length ? h('p', { class: 'bar wait' }, 'לא נכללו, כי הם עוד לא במכשיר הזה: ' + miss.join(', ')) : null, st, h('div', { class: 'opts' },
     mob ? o('oShare', 'share-2', 'WhatsApp, מייל ושיתוף', 'הקובץ מצורף. בוחרים אפליקציה ונמען', share, 'pri') : null,
     mob && isApple() ? o('oSave', 'download', 'שמירה במכשיר', 'בתפריט שנפתח בוחרים "שמירה בקבצים"', share) : o('oSave', 'download', 'שמירה במכשיר', 'הקובץ יורד לתיקיית ההורדות', () => { save(); tell('הקובץ נשלח לתיקיית ההורדות.'); }, mob ? '' : 'pri'),
     print ? o('oPrint', 'printer', 'הדפסה', 'נפתח חלון ההדפסה', print) : null,

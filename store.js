@@ -36,13 +36,14 @@ async function vaultPassword(pw) { V.meta = { ...V.meta, pw: await wrapRaw(V.raw
 /* מעבר למפתח אחר (למשל זה שכבר נמצא בגוגל): כל הנתונים מוצפנים מחדש בפעולה אחת */
 async function vaultAdopt(raw, meta) {
   const key = await impKey(raw), out = []; for (const d of S.docs.values()) out.push([d.id, await seal(d, d.id, key)]);
-  const ai = await secretGet('ai'); await tx('docs', 'readwrite', s => { out.forEach(([k, v]) => s.put(v, k)); });
+  const files = []; for (const d of S.docs.values()) if (d.kind === 'a') { const b = await kvGet(attKey(d.id)); if (b) files.push([attKey(d.id), await attSeal(await attOpen(b, d.id), d.id, key)]); }
+  const ai = await secretGet('ai'), dbx = await db(); await new Promise((ok, no) => { const t = dbx.transaction(['docs', 'kv'], 'readwrite', { durability: 'strict' }); out.forEach(([k, v]) => t.objectStore('docs').put(v, k)); files.forEach(([k, v]) => t.objectStore('kv').put(v, k)); t.oncomplete = ok; t.onerror = t.onabort = () => no(t.error || new Error('השמירה במכשיר נכשלה')); });
   await vaultUse(raw, meta); if (ai) await secretPut('ai', ai);
 }
 const secretGet = async n => { const b = await kvGet('sec-' + n); if (!b) return null; try { return await unseal(b, 'sec-' + n); } catch { return null; } };
 const secretPut = async (n, v) => v == null ? kvDel('sec-' + n) : kvPut('sec-' + n, await seal(v, 'sec-' + n));
 
-/* ---------- מסמכים: אתר (s) וטופס (f). upd = מתי שונה, dirty = עוד לא בגוגל */
+/* ---------- מסמכים: אתר (s), טופס (f) ופרטי מסמך מצורף (a, ראו attach.js). upd = מתי שונה, dirty = עוד לא בגוגל */
 const S = { docs: new Map(), bad: [], sync: {} };
 async function loadDocs() {
   S.docs.clear(); S.bad = []; S.sync = await kvGet('sync') || {}; const d = await db();
@@ -64,6 +65,7 @@ const forms = (sid, all) => [...S.docs.values()].filter(d => d.kind === 'f' && (
 const newer = (a, b) => (a?.upd || 0) >= (b?.upd || 0) ? a : b;
 function mergeDoc(a, b) {
   if (!a) return b; if (!b) return a;
+  if (a.kind === 'a') return a.purged ? a : b.purged ? b : newer(a, b);
   if (a.kind === 'f') { if (a.status === 'signed' && b.status !== 'signed') return { ...a, del: a.del }; if (b.status === 'signed' && a.status !== 'signed') return b; return newer(a, b); }
   const w = clone(newer(a, b)), o = w.upd === a.upd ? b : a, by = new Map(w.depts.map(d => [d.id, d]));
   for (const d of o.depts) { const x = by.get(d.id); if (!x) { w.depts.push(clone(d)); by.set(d.id, d); } else if ((d.upd || 0) > (x.upd || 0)) w.depts[w.depts.findIndex(y => y.id === d.id)] = clone(d); }
@@ -74,19 +76,19 @@ async function mergeIn(list) {  // מחזיר כמה מסמכים השתנו
   let n = 0; for (const r of list) { if (!okDoc(r)) continue; const cur = S.docs.get(r.id), m = mergeDoc(cur, r); if (!cur || !same(cur, m)) { if (cur) await keepOld(cur); await putRaw(m); n++; } } return n;
 }
 async function keepOld(d) { const L = await kvGet('old') || []; L.unshift({ id: d.id, at: Date.now(), box: await seal(d, d.id), kid: V.meta.id }); await kvPut('old', L.slice(0, 60)); }
-const okDoc = d => d && typeof d.id === 'string' && /^[sf][a-z0-9]{3,40}$/i.test(d.id) && (d.kind === 's' ? typeof d.name === 'string' && Array.isArray(d.depts) : d.kind === 'f' && typeof d.siteId === 'string' && d.worker && Array.isArray(d.risks) && Array.isArray(d.ppe));
+const okDoc = d => d && typeof d.id === 'string' && /^[sfa][a-z0-9]{3,40}$/i.test(d.id) && (d.kind === 's' ? typeof d.name === 'string' && Array.isArray(d.depts) : d.kind === 'a' ? d.id[0] === 'a' && typeof d.name === 'string' && typeof d.siteId === 'string' && typeof d.formId === 'string' : d.kind === 'f' && typeof d.siteId === 'string' && d.worker && Array.isArray(d.risks) && Array.isArray(d.ppe));
 
 /* ---------- גיבוי ושחזור. הקובץ תמיד מוצפן */
 async function makeBackup() {
   const docs = [...S.docs.values()], tag = 'wrs-backup:' + V.meta.id, box = await seal({ at: Date.now(), docs }, tag);
   const text = JSON.stringify({ app: 'wrs', v: 1, at: Date.now(), vault: V.meta, n: docs.length, ...box });
   const back = await unseal(JSON.parse(text), tag); if (back.docs.length !== docs.length) throw new Error('בדיקת הגיבוי נכשלה');
-  return new Blob([text], { type: 'application/octet-stream' });
+  const files = await attBackup(); return new Blob([text.slice(0, -1), ',"att":[', ...files.flatMap((x, i) => [i ? ',' : '', JSON.stringify(x)]), ']}'], { type: 'application/octet-stream' });
 }
 async function openBackup(text, askPw) {
   let j; try { j = JSON.parse(text); } catch { throw err('format', 'הקובץ אינו גיבוי של האפליקציה'); }
   if (j.app !== 'wrs' || !j.vault?.id || !j.ct) throw err('format', 'הקובץ אינו גיבוי של האפליקציה');
-  const tag = 'wrs-backup:' + j.vault.id, tryRaw = async raw => (await unseal(j, tag, await impKey(raw))).docs;
+  const tag = 'wrs-backup:' + j.vault.id, tryRaw = async raw => { const key = await impKey(raw); return { docs: (await unseal(j, tag, key)).docs, att: j.att, key }; };
   if (V.raw && V.meta.id === j.vault.id) try { return await tryRaw(V.raw); } catch { throw err('format', 'קובץ הגיבוי פגום'); }
   for (const k of (V.key && await secretGet('oldkeys')) || []) if (k.id === j.vault.id) try { return await tryRaw(b64d(k.k)); } catch { /* ממשיכים לסיסמה */ }
   const pw = await askPw(); if (pw == null) return null;
@@ -97,16 +99,17 @@ async function openBackup(text, askPw) {
 async function formHash(f) { const { risks, ppe, worker, date, siteName, deptName, roleName, lang, instructor, qual, notes, sigs, kind2 } = f; return b64e(await crypto.subtle.digest('SHA-256', E8.encode(JSON.stringify([risks, ppe, worker, date, siteName, deptName, roleName, lang, instructor, qual, notes, sigs, kind2])))); }
 
 /* ---------- בדיקת שמירה: רק קוראת, לא משנה כלום */
-async function checkSaved() {
+async function checkSaved(deep) {
   const R = { n: 0, bad: [], wait: [], at: Date.now(), drive: !!(await kvGet('g')) }; const d = await db();
   for (const id of S.bad) R.bad.push('רשומה שלא נפתחת במכשיר');
   for (const m of S.docs.values()) {
     R.n++; const box = await new Promise((ok, no) => { const q = d.transaction('docs').objectStore('docs').get(m.id); q.onsuccess = () => ok(q.result); q.onerror = () => no(q.error); });
-    const nm = m.kind === 's' ? 'האתר ' + m.name : 'הטופס של ' + (m.worker.name || 'עובד ללא שם'); let x = null; try { x = box && await unseal(box, m.id); } catch { /* מטופל למטה */ }
+    const nm = m.kind === 's' ? 'האתר ' + m.name : m.kind === 'a' ? `המסמך "${m.name}"` : 'הטופס של ' + (m.worker.name || 'עובד ללא שם'); let x = null; try { x = box && await unseal(box, m.id); } catch { /* מטופל למטה */ }
     if (!x || !same(x, m)) { R.bad.push(nm + ' לא שמור נכון במכשיר'); continue; }
     if (m.kind === 'f' && m.status === 'signed' && m.hash !== await formHash(m)) R.bad.push(nm + ': התוכן שונה אחרי החתימה');
   }
   for (const s of [...S.docs.values()].filter(x => x.kind === 's')) if (R.drive && (!S.sync[s.id]?.mod || S.sync[s.id].dirty)) R.wait.push(s.name);
+  await attCheck(R, deep);
   R.state = R.bad.length ? 'bad' : R.wait.length || (!R.drive && !(await kvGet('lastBackup') >= Math.max(0, ...[...S.docs.values()].map(x => x.upd || 0)))) ? (R.n ? 'wait' : 'ok') : 'ok';
   return R;
 }
